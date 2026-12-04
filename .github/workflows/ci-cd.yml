@@ -1,0 +1,50 @@
+name: Sentiment container CI/CD
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-test-deliver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Download and verify model assets
+        run: python download_model.py
+      - name: Build container
+        run: docker build -t sentiment-ci .
+      - name: Start container and check readiness
+        run: |
+          docker run -d --name sentiment-ci -p 127.0.0.1:8083:8000 sentiment-ci
+          curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:8083/health
+      - name: Run functional, integration and concurrent tests
+        run: |
+          set -o pipefail
+          python verify.py | tee benchmark.txt
+      - name: Save benchmark output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verification-and-benchmark
+          path: benchmark.txt
+          if-no-files-found: ignore
+      - name: Deliver tested image to GHCR
+        if: github.ref == 'refs/heads/main'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag sentiment-ci "$image"
+          docker push "$image"
+      - name: Show container logs
+        if: failure()
+        run: docker logs sentiment-ci || true

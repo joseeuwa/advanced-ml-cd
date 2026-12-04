@@ -1,0 +1,5 @@
+fastapi==0.121.3
+uvicorn==0.38.0
+onnxruntime==1.23.2
+numpy==2.2.6
+tokenizers==0.22.2
